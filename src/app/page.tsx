@@ -4,13 +4,23 @@ import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { PawPrint, Loader2 } from 'lucide-react';
+import { PawPrint, Loader2, Clock } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { db } from '@/lib/firebase';
+import { collection, addDoc, query, orderBy, onSnapshot, Timestamp } from 'firebase/firestore';
+import { formatDistanceToNow } from 'date-fns';
+
+interface DogImage {
+  id: string;
+  imageUrl: string;
+  createdAt: Date;
+}
 
 export default function Home() {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [imageKey, setImageKey] = useState(0);
+  const [history, setHistory] = useState<DogImage[]>([]);
   const { toast } = useToast();
 
   const fetchDogImage = async () => {
@@ -24,10 +34,17 @@ export default function Home() {
       const data = await response.json();
 
       if (data.status === 'success') {
+        const newImageUrl = data.message;
+        const newImage = {
+          imageUrl: newImageUrl,
+          createdAt: Timestamp.now().toDate(),
+        };
+        await addDoc(collection(db, 'dogs'), newImage);
+
         const img = new window.Image();
-        img.src = data.message;
+        img.src = newImageUrl;
         img.onload = () => {
-          setImageUrl(data.message);
+          setImageUrl(newImageUrl);
           setImageKey(prevKey => prevKey + 1);
           setIsLoading(false);
         };
@@ -49,12 +66,38 @@ export default function Home() {
   };
 
   useEffect(() => {
-    fetchDogImage();
+    const q = query(collection(db, 'dogs'), orderBy('createdAt', 'desc'));
+    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+      const newHistory: DogImage[] = [];
+      let first = true;
+      querySnapshot.forEach((doc) => {
+        const data = doc.data();
+        if (first) {
+            if(!imageUrl) {
+                setImageUrl(data.imageUrl);
+            }
+            first = false;
+        }
+        newHistory.push({
+          id: doc.id,
+          imageUrl: data.imageUrl,
+          createdAt: data.createdAt.toDate(),
+        });
+      });
+      setHistory(newHistory.slice(1));
+      if (imageUrl || newHistory.length > 0) {
+        setIsLoading(false);
+      } else {
+        fetchDogImage();
+      }
+    });
+
+    return () => unsubscribe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-background p-4 sm:p-8 font-body">
+    <main className="flex min-h-screen flex-col items-center bg-background p-4 sm:p-8 font-body">
       <div className="flex w-full max-w-md flex-col items-center space-y-6 text-center">
         <header className="space-y-2">
             <h1 className="font-headline text-4xl font-bold tracking-tight text-primary sm:text-5xl md:text-6xl">
@@ -68,7 +111,7 @@ export default function Home() {
         <Card className="w-full overflow-hidden rounded-2xl border-2 border-primary/10 bg-card shadow-lg">
           <CardContent className="p-2">
             <div className="aspect-square relative w-full bg-muted/50 rounded-lg">
-              {(!imageUrl && isLoading) ? (
+              {(isLoading) ? (
                 <div className="flex h-full w-full items-center justify-center">
                   <Loader2 className="h-12 w-12 animate-spin text-primary" />
                 </div>
@@ -101,6 +144,34 @@ export default function Home() {
           {isLoading ? 'Fetching a friend...' : 'New Woof!'}
         </Button>
       </div>
+
+      {history.length > 0 && (
+        <div className="mt-12 w-full max-w-4xl">
+          <h2 className="text-2xl font-bold text-primary mb-4 text-center">Previous Pups</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+            {history.map((dog) => (
+              <Card key={dog.id} className="overflow-hidden rounded-lg shadow-md">
+                <CardContent className="p-2">
+                  <div className="aspect-square relative w-full">
+                    <Image
+                      src={dog.imageUrl}
+                      alt="A previously generated dog"
+                      fill
+                      sizes="(max-width: 768px) 50vw, (max-width: 1024px) 33vw, 25vw"
+                      className="object-cover rounded-md"
+                      data-ai-hint="dog"
+                    />
+                  </div>
+                  <div className="p-2 text-sm text-muted-foreground flex items-center justify-center">
+                    <Clock className="h-4 w-4 mr-1.5" />
+                    <span>{formatDistanceToNow(dog.createdAt, { addSuffix: true })}</span>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
     </main>
   );
 }
